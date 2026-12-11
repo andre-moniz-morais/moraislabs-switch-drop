@@ -179,12 +179,9 @@ scripts/        icon generator
 
 ## Releasing
 
-Pushing a tag that matches the version in `Cargo.toml` builds the app and publishes a GitHub release with the `.dmg`, `.zip`, the bare executable and SHA-256 checksums:
+Releases are published by the pipeline. Bump `version` in `Cargo.toml` and push to `main`: once the build passes, the workflow creates the `vX.Y.Z` tag and a GitHub release with the `.dmg`, the `.zip`, the bare executable and SHA-256 checksums. Pushes that keep the same version don't publish anything new.
 
-```bash
-git tag v1.0.0
-git push origin v1.0.0
-```
+Pushing a matching tag (`git tag v1.0.1 && git push origin v1.0.1`) works too.
 
 ## License
 
