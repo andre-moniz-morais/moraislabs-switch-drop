@@ -26,7 +26,6 @@ identifier = "com.moraislabs.switchdrop"
 category = "public.app-category.utilities"
 short_description = "Send files to a Nintendo Switch over MTP"
 copyright = "© 2026 MoraisLabs. MIT License."
-osx_minimum_system_version = "11.0"
 icon = [
   "assets/icon/icon_16.png",
   "assets/icon/icon_32.png",

@@ -60,6 +60,10 @@ jobs:
             target/aarch64-apple-darwin/release/switchdrop \
             target/x86_64-apple-darwin/release/switchdrop
           lipo -info "$APP/Contents/MacOS/switchdrop"
+          PLIST="$APP/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :LSMinimumSystemVersion 11.0" "$PLIST" 2>/dev/null \
+            || /usr/libexec/PlistBuddy -c "Add :LSMinimumSystemVersion string 11.0" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Print" "$PLIST"
           # Ad-hoc signature (no Apple Developer ID). Required to run on Apple Silicon.
           codesign --force --deep --sign - "$APP"
           codesign --verify --verbose "$APP"
