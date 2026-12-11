@@ -1,0 +1,136 @@
+name: Build & Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build macOS app (universal)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Work out the version
+        id: version
+        run: |
+          CARGO_VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+            if [[ "$VERSION" != "$CARGO_VERSION" ]]; then
+              echo "::error::Tag v$VERSION does not match Cargo.toml version $CARGO_VERSION"
+              exit 1
+            fi
+          else
+            VERSION="$CARGO_VERSION-${GITHUB_SHA::7}"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Run tests
+        run: cargo test --locked
+
+      - name: Build Apple Silicon and Intel binaries
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+
+      - name: Install cargo-bundle
+        run: cargo install cargo-bundle --locked
+
+      - name: Create universal SwitchDrop.app
+        run: |
+          cargo bundle --release --target aarch64-apple-darwin
+          APP="target/aarch64-apple-darwin/release/bundle/osx/SwitchDrop.app"
+          lipo -create -output "$APP/Contents/MacOS/switchdrop" \
+            target/aarch64-apple-darwin/release/switchdrop \
+            target/x86_64-apple-darwin/release/switchdrop
+          lipo -info "$APP/Contents/MacOS/switchdrop"
+          # Ad-hoc signature (no Apple Developer ID). Required to run on Apple Silicon.
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --verbose "$APP"
+          mkdir -p dist
+          cp -R "$APP" dist/
+
+      - name: Package zip, dmg and bare executable
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          NAME="SwitchDrop-$VERSION-macOS-universal"
+          cd dist
+          ditto -c -k --keepParent SwitchDrop.app "$NAME.zip"
+
+          mkdir dmg
+          cp -R SwitchDrop.app dmg/
+          ln -s /Applications dmg/Applications
+          hdiutil create -volname "SwitchDrop" -srcfolder dmg -ov -format UDZO "$NAME.dmg"
+
+          tar -czf "switchdrop-$VERSION-macos-universal.tar.gz" -C SwitchDrop.app/Contents/MacOS switchdrop
+
+          shasum -a 256 *.zip *.dmg *.tar.gz > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SwitchDrop-${{ steps.version.outputs.version }}
+          path: |
+            dist/*.zip
+            dist/*.dmg
+            dist/*.tar.gz
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: SwitchDrop ${{ github.ref_name }}
+          generate_release_notes: true
+          files: |
+            dist/*.zip
+            dist/*.dmg
+            dist/*.tar.gz
+            dist/SHA256SUMS.txt
+          body: |
+            ## Download
+
+            | File | What it is |
+            |---|---|
+            | `SwitchDrop-*-macOS-universal.dmg` | Disk image: open it and drag **SwitchDrop** to **Applications** |
+            | `SwitchDrop-*-macOS-universal.zip` | The same app, zipped |
+            | `switchdrop-*-macos-universal.tar.gz` | Bare command executable (no `.app` wrapper) |
+
+            Universal build: runs natively on Apple Silicon and Intel Macs (macOS 11 or later).
+
+            ### First launch
+
+            SwitchDrop is not signed with an Apple Developer ID, so macOS blocks it the first time.
+            Open it once, then go to **System Settings → Privacy & Security** and click **Open Anyway**.
+            Or run:
+
+            ```bash
+            xattr -dr com.apple.quarantine /Applications/SwitchDrop.app
+            ```
